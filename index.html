@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NEON BREAKER - Arcade Classic</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: #080810;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            color: #00ffcc;
+            text-shadow: 0 0 10px #00ffcc, 0 0 20px #00ffcc;
+            letter-spacing: 4px;
+        }
+
+        #game-container {
+            position: relative;
+            border: 4px solid #ff0055;
+            box-shadow: 0 0 20px #ff0055, inset 0 0 10px #ff0055;
+            border-radius: 8px;
+            background: #0d0d1a;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .ui-panel {
+            display: flex;
+            justify-content: space-between;
+            width: 800px;
+            padding: 10px 20px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #00ffcc;
+            text-shadow: 0 0 5px #00ffcc;
+        }
+
+        #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(13, 13, 26, 0.85);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            display: none;
+        }
+
+        .btn {
+            margin-top: 20px;
+            padding: 12px 30px;
+            font-size: 1.2rem;
+            font-family: inherit;
+            background: transparent;
+            border: 2px solid #00ffcc;
+            color: #00ffcc;
+            cursor: pointer;
+            border-radius: 4px;
+            box-shadow: 0 0 10px #00ffcc;
+            transition: all 0.3s ease;
+        }
+
+        .btn:hover {
+            background: #00ffcc;
+            color: #0d0d1a;
+            box-shadow: 0 0 25px #00ffcc;
+        }
+
+        #instructions {
+            margin-top: 15px;
+            font-size: 0.9rem;
+            color: #888;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>NEON BREAKER</h1>
+
+    <div class="ui-panel">
+        <div id="score-display">SCORE: 0000</div>
+        <div id="level-display">STAGE: 1</div>
+        <div id="lives-display">LIVES: ❤️ ❤️ ❤️</div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="500"></canvas>
+        
+        <div id="game-over-screen">
+            <h2 id="over-title" style="font-size: 3rem; color: #ff0055; text-shadow: 0 0 15px #ff0055;">GAME OVER</h2>
+            <p id="final-score" style="margin-top: 10px; font-size: 1.5rem;">FINAL SCORE: 0</p>
+            <button class="btn" onclick="resetGame()">PLAY AGAIN</button>
+        </div>
+    </div>
+
+    <div id="instructions">
+        Move Mouse / Trackpad left & right to control the paddle.<br>
+        Catch glowing green capsules for power-ups!
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const gameOverScreen = document.getElementById("game-over-screen");
+        const overTitle = document.getElementById("over-title");
+        const scoreDisplay = document.getElementById("score-display");
+        const livesDisplay = document.getElementById("lives-display");
+        const levelDisplay = document.getElementById("level-display");
+        const finalScore = document.getElementById("final-score");
+
+        // Game State
+        let score = 0;
+        let lives = 3;
+        let level = 1;
+        let gameActive = true;
+        let shakeTimer = 0;
+
+        // Paddle Configuration
+        const paddle = {
+            width: 120,
+            height: 15,
+            x: canvas.width / 2 - 60,
+            y: canvas.height - 30,
+            color: "#00ffcc"
+        };
+
+        // Ball Configuration
+        const ball = {
+            x: canvas.width / 2,
+            y: canvas.height - 50,
+            radius: 8,
+            speed: 5,
+            dx: 4,
+            dy: -4,
+            color: "#ffff00"
+        };
+
+        // Brick Configuration
+        const brickRows = 5;
+        const brickCols = 9;
+        const brickWidth = 74;
+        const brickHeight = 20;
+        const brickPadding = 10;
+        const brickOffsetTop = 40;
+        const brickOffsetLeft = 30;
+        let bricks = [];
+
+        // Colors for different brick rows
+        const rowColors = ["#ff0055", "#ff5500", "#ffcc00", "#00ff55", "#00ccff"];
+
+        // Arrays for dynamic effects
+        let particles = [];
+        let powerUps = [];
+
+        // Track Mouse
+        window.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const root = document.documentElement;
+            const mouseX = e.clientX - rect.left - root.scrollLeft;
+            
+            // Center paddle on mouse
+            paddle.x = mouseX - paddle.width / 2;
+            
+            // Prevent paddle from moving off screen
+            if (paddle.x < 0) paddle.x = 0;
+            if (paddle.x + paddle.width > canvas.width) paddle.x = canvas.width - paddle.width;
+        });
+
+        // Initialize Bricks
+        function createBricks() {
+            bricks = [];
+            for (let r = 0; r < brickRows; r++) {
+                bricks[r] = [];
+                for (let c = 0; c < brickCols; c++) {
+                    bricks[r][c] = { 
+                        x: 0, 
+                        y: 0, 
+                        status: 1, 
+                        color: rowColors[r % rowColors.length] 
+                    };
+                }
+            }
+        }
+
+        // Particle System
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 8; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    dx: (Math.random() - 0.5) * 6,
+                    dy: (Math.random() - 0.5) * 6,
+                    radius: Math.random() * 3 + 1,
+                    color: color,
+                    alpha: 1,
+                    decay: Math.random() * 0.03 + 0.01
+                });
+            }
+        }
+
+        // Drop Power-up
+        function maybeDropPowerUp(x, y) {
+            if (Math.random() < 0.25) { // 25% chance
+                powerUps.push({
+                    x: x + brickWidth / 2,
+                    y: y + brickHeight,
+                    width: 15,
+                    height: 15,
+                    dy: 2,
+                    color: "#00ff55"
+                });
+            }
+        }
+
+        // Reset Game / Next Level
+        function resetGame() {
+            score = 0;
+            lives = 3;
+            level = 1;
+            ball.speed = 5;
+            paddle.width = 120;
+            setupLevel();
+            gameOverScreen.style.display = "none";
+            gameActive = true;
+            updateUI();
+            requestAnimationFrame(update);
+        }
+
+        function setupLevel() {
+            ball.x = canvas.width / 2;
+            ball.y = canvas.height - 50;
+            ball.dx = (Math.random() > 0.5 ? 1 : -1) * (ball.speed - 1);
+            ball.dy = -ball.speed;
+            createBricks();
+            particles = [];
+            powerUps = [];
+        }
+
+        function updateUI() {
+            scoreDisplay.innerText = `SCORE: ${score.toString().padStart(4, '0')}`;
+            levelDisplay.innerText = `STAGE: ${level}`;
+            livesDisplay.innerText = `LIVES: ` + `❤️ `.repeat(Math.max(0, lives));
+        }
+
+        // Engine Updates
+        function update() {
+            if (!gameActive) return;
+
+            // Screen Shake management
+            let currentCtxX = 0;
+            let currentCtxY = 0;
+            if (shakeTimer > 0) {
+                currentCtxX = (Math.random() - 0.5) * 5;
+                currentCtxY = (Math.random() - 0.5) * 5;
+                shakeTimer--;
+            }
+
+            // Move Ball
+            ball.x += ball.dx;
+            ball.y += ball.dy;
+
+            // Wall Collisions
+            if (ball.x - ball.radius < 0 || ball.x + ball.radius > canvas.width) {
+                ball.dx = -ball.dx;
+                shakeTimer = 3;
+            }
+            if (ball.y - ball.radius < 0) {
+                ball.dy = -ball.dy;
+                shakeTimer = 3;
+            }
+
+            // Paddle Collision
+            if (ball.y + ball.radius > paddle.y && 
+                ball.x > paddle.x && 
+                ball.x < paddle.x + paddle.width) {
+                
+                // Calculate bounce angle based on hitting position on paddle
+                let collidePoint = ball.x - (paddle.x + paddle.width / 2);
+                collidePoint = collidePoint / (paddle.width / 2);
+                let angle = collidePoint * (Math.PI / 3); // max 60 degrees
+
+                ball.dx = ball.speed * Math.sin(angle);
+                ball.dy = -ball.speed * Math.cos(angle);
+            }
+
+            // Floor Collision (Lose Life)
+            if (ball.y + ball.radius > canvas.height) {
+                lives--;
+                shakeTimer = 15;
+                updateUI();
+                if (lives <= 0) {
+                    endGame(false);
+                    return;
+                } else {
+                    ball.x = canvas.width / 2;
+                    ball.y = canvas.height - 50;
+                    ball.dx = 4;
+                    ball.dy = -4;
+                    paddle.width = 120; // reset powerup
+                }
+            }
+
+            // Brick Collisions
+            let levelCleared = true;
+            for (let r = 0; r < brickRows; r++) {
+                for (let c = 0; c < brickCols; c++) {
+                    let b = bricks[r][c];
+                    if (b.status === 1) {
+                        levelCleared = false;
+                        
+                        // Check box collision
+                        if (ball.x + ball.radius > b.x && 
+                            ball.x - ball.radius < b.x + brickWidth && 
+                            ball.y + ball.radius > b.y && 
+                            ball.y - ball.radius < b.y + brickHeight) {
+                            
+                            ball.dy = -ball.dy;
+                            b.status = 0;
+                            score += 10;
+                            shakeTimer = 5;
+                            createParticles(b.x + brickWidth / 2, b.y + brickHeight / 2, b.color);
+                            maybeDropPowerUp(b.x, b.y);
+                            updateUI();
+                        }
+                    }
+                }
+            }
+
+            // Next Level Check
+            if (levelCleared) {
+                level++;
+                ball.speed += 0.8; // increase speed slightly
+                setupLevel();
+                updateUI();
+            }
+
+            // Move Powerups
+            for (let i = powerUps.length - 1; i >= 0; i--) {
+                let p = powerUps[i];
+                p.y += p.dy;
+
+                // Catch powerup
+                if (p.y + p.height > paddle.y && p.x > paddle.x && p.x < paddle.x + paddle.width) {
+                    paddle.width = 180; // Widen paddle
+                    score += 25;
+                    updateUI();
+                    powerUps.splice(i, 1);
+                    continue;
+                }
+
+                // Remove out of bounds powerups
+                if (p.y > canvas.height) {
+                    powerUps.splice(i, 1);
+                }
+            }
+
+            // Handle Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.dx;
+                p.y += p.dy;
+                p.alpha -= p.decay;
+                if (p.alpha <= 0) particles.splice(i, 1);
+            }
+
+            // Render Frame
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.save();
+            ctx.translate(currentCtxX, currentCtxY); // Apply screen shake
+
+            drawBricks();
+            drawPaddle();
+            drawBall();
+            drawPowerUps();
+            drawParticles();
+
+            ctx.restore();
+
+            requestAnimationFrame(update);
+        }
+
+        // Draw functions
+        function drawPaddle() {
+            ctx.fillStyle = paddle.color;
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = paddle.color;
+            ctx.fillRect(paddle.x, paddle.y, paddle.width, paddle.height);
+            ctx.shadowBlur = 0; // reset
+        }
+
+        function drawBall() {
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = ball.color;
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = ball.color;
+            ctx.fill();
+            ctx.closePath();
+            ctx.shadowBlur = 0;
+        }
+
+        function drawBricks() {
+            for (let r = 0; r < brickRows; r++) {
+                for (let c = 0; c < brickCols; c++) {
+                    if (bricks[r][c].status === 1) {
+                        let brickX = (c * (brickWidth + brickPadding)) + brickOffsetLeft;
+                        let brickY = (r * (brickHeight + brickPadding)) + brickOffsetTop;
+                        bricks[r][c].x = brickX;
+                        bricks[r][c].y = brickY;
+                        
+                        ctx.fillStyle = bricks[r][c].color;
+                        ctx.fillRect(brickX, brickY, brickWidth, brickHeight);
+                        // Add inner grid glow effect
+                        ctx.strokeStyle = "rgba(0,0,0,0.3)";
+                        ctx.strokeRect(brickX, brickY, brickWidth, brickHeight);
+                    }
+                }
+            }
+        }
+
+        function drawPowerUps() {
+            powerUps.forEach(p => {
+                ctx.fillStyle = p.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = p.color;
+                // Capsule shape
+                ctx.fillRect(p.x, p.y, p.width, p.height);
+            });
+            ctx.shadowBlur = 0;
+        }
+
+        function drawParticles() {
+            particles.forEach(p => {
+                ctx.save();
+                ctx.globalAlpha = p.alpha;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            });
+        }
+
+        function endGame(victory) {
+            gameActive = false;
+            finalScore.innerText = `FINAL SCORE: ${score}`;
+            if (victory) {
+                overTitle.innerText = "VICTORY!";
+                overTitle.style.color = "#00ffcc";
+                overTitle.style.textShadow = "0 0 15px #00ffcc";
+            } else {
+                overTitle.innerText = "GAME OVER";
+                overTitle.style.color = "#ff0055";
+                overTitle.style.textShadow = "0 0 15px #ff0055";
+            }
+            gameOverScreen.style.display = "flex";
+        }
+
+        // Start execution
+        createBricks();
+        updateUI();
+        update();
+    </script>
+</body>
+</html>
